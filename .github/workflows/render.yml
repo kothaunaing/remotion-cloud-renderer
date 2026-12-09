@@ -1,4 +1,4 @@
-name: Render private Remotion project
+name: Render Remotion Video (High Quality)
 run-name: Render request
 on:
   workflow_dispatch:
