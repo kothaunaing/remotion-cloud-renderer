@@ -92,8 +92,8 @@ jobs:
           args=(--codec=h264 --pixel-format=yuv420p --concurrency=100%)
           case "$QUALITY" in
             "High Quality")
-              args+=(--image-format=png --crf=12 --audio-bitrate=320k)
-              echo "Quality: High Quality (PNG frames, H.264 CRF 12, AAC 320 kbps)"
+              args+=(--image-format=png --crf=12 --audio-bitrate=192k)
+              echo "Quality: High Quality (PNG frames, H.264 CRF 12, AAC 192 kbps)"
               ;;
             "Standard")
               args+=(--crf=18 --audio-bitrate=192k)
