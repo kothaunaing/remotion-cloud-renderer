@@ -1,0 +1,96 @@
+name: Render private Remotion project
+run-name: Render request
+on:
+  workflow_dispatch:
+    inputs:
+      composition:
+        description: Exact Remotion ID (not confidential)
+        type: string
+        required: true
+      frames:
+        description: Inclusive frame range; blank for full video
+        type: string
+permissions:
+  contents: read
+jobs:
+  render:
+    if: github.repository == 'kothaunaing/remotion-cloud-renderer' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: private-render
+    steps:
+      - name: Validate request
+        env:
+          COMPOSITION: ${{ inputs.composition }}
+          FRAMES: ${{ inputs.frames }}
+        run: |
+          [[ "$COMPOSITION" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$ ]] || { echo "::error::Invalid composition ID"; exit 1; }
+          [[ -z "$FRAMES" || "$FRAMES" =~ ^[0-9]{1,8}(-[0-9]{1,8})?$ ]] || { echo "::error::Invalid frame range"; exit 1; }
+          echo "::add-mask::$COMPOSITION"
+
+      - name: Verify private source
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          test -n "$GH_TOKEN" || { echo "::error::Missing PRIVATE_REPO_TOKEN"; exit 1; }
+          visibility=$(gh api repos/kothaunaing/my-animations-2 --jq .private 2>/dev/null) ||
+            { echo "::error::Private source access check failed"; exit 1; }
+          [[ "$visibility" == true ]] || { echo "::error::Source repository must be private"; exit 1; }
+
+      - name: Check out private project
+        uses: actions/checkout@v4
+        with:
+          repository: kothaunaing/my-animations-2
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private-project
+          fetch-depth: 1
+          persist-credentials: false
+          show-progress: false
+
+      - name: Set up Node.js without shared cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Render MP4
+        working-directory: private-project
+        env:
+          COMPOSITION: ${{ inputs.composition }}
+          FRAMES: ${{ inputs.frames }}
+        run: |
+          umask 077
+          log="$RUNNER_TEMP/private-render.log"
+          trap 'rm -f -- "$log"' EXIT
+          npm ci --no-audit --no-fund > "$log" 2>&1 ||
+            { echo "::error::Dependency setup failed"; exit 1; }
+          npx --no-install remotion browser ensure >> "$log" 2>&1 ||
+            { echo "::error::Browser setup failed"; exit 1; }
+          args=(--codec=h264 --pixel-format=yuv420p --audio-bitrate=192k --concurrency=100%)
+          if [[ -n "$FRAMES" ]]; then args+=(--frames="$FRAMES"); fi
+          npm run render -- "$COMPOSITION" "$RUNNER_TEMP/render.mp4" "${args[@]}" >> "$log" 2>&1 ||
+            { echo "::error::Render failed. Check the ID or try a short frame range."; exit 1; }
+          test -s "$RUNNER_TEMP/render.mp4"
+
+      - name: Store MP4 in private R2 bucket
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_EC2_METADATA_DISABLED: 'true'
+        run: |
+          [[ "$R2_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ && "$R2_BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]] ||
+            { echo "::error::Configure the R2 account and bucket secrets"; exit 1; }
+          [[ -n "$AWS_ACCESS_KEY_ID" && -n "$AWS_SECRET_ACCESS_KEY" ]] ||
+            { echo "::error::Configure bucket-scoped R2 credentials"; exit 1; }
+          object="renders/run-$GITHUB_RUN_ID-attempt-$GITHUB_RUN_ATTEMPT.mp4"
+          aws --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" s3 cp \
+            "$RUNNER_TEMP/render.mp4" "s3://$R2_BUCKET/$object" --content-type video/mp4 --no-progress \
+            >/dev/null 2>&1 || { echo "::error::Private R2 upload failed"; exit 1; }
+          printf 'MP4 saved in the configured private bucket: %s\n' "$object" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove temporary output
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/render.mp4" "$RUNNER_TEMP/private-render.log"
