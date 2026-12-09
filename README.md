@@ -14,6 +14,6 @@ In this repo's **Settings → Environments → private-render**, add `PRIVATE_RE
 2. For production, keep **quality: High Quality** (the default), leave **frames** blank, and check **Allow anyone signed into GitHub to download this MP4**. This renders the full composition at its native resolution and frame rate.
 3. Open the completed run and select **Artifacts → `<composition-id>.mp4`** (for example, `PythagoreanTheoremVertical.mp4`). GitHub may open the video in your browser; use its download or save option. The artifact expires after one day.
 
-**High Quality** captures PNG frames and encodes them as H.264 at CRF 12 with AAC at 320 kbps. The final MP4 is still lossy and can take longer to render and be larger. **Standard** uses H.264 CRF 18 and AAC at 192 kbps. For a fast preview, select Standard and enter a frame range such as `0-59`.
+**High Quality** captures PNG frames and encodes them as H.264 at CRF 12 with AAC at 192 kbps. The final MP4 is still lossy and can take longer to render and be larger. **Standard** uses H.264 CRF 18 and AAC at 192 kbps. For a fast preview, select Standard and enter a frame range such as `0-59`.
 
 The workflow uses Auto concurrency (100% of the runner's CPU threads). It does not cache dependencies or print the private render log, and it never runs on pushes or pull requests.
