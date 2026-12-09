@@ -10,6 +10,14 @@ on:
       frames:
         description: Optional preview frames (e.g. 0-59). Leave blank for the full video.
         type: string
+      quality:
+        description: High Quality for production; Standard for faster previews.
+        type: choice
+        required: true
+        default: "High Quality"
+        options:
+          - "High Quality"
+          - "Standard"
       publish_artifact:
         description: "Allow anyone signed into GitHub to download this MP4"
         type: boolean
@@ -69,6 +77,7 @@ jobs:
           COMPOSITION: ${{ inputs.composition }}
           FRAMES: ${{ inputs.frames }}
           OUTPUT_FILENAME: ${{ steps.request.outputs.filename }}
+          QUALITY: ${{ inputs.quality }}
         run: |
           umask 077
           output="$RUNNER_TEMP/$OUTPUT_FILENAME"
@@ -80,7 +89,21 @@ jobs:
           echo "Preparing Chromium"
           npx --no-install remotion browser ensure >> "$log" 2>&1 ||
             { echo "::error::Browser setup failed"; exit 1; }
-          args=(--codec=h264 --pixel-format=yuv420p --audio-bitrate=192k --concurrency=100%)
+          args=(--codec=h264 --pixel-format=yuv420p --concurrency=100%)
+          case "$QUALITY" in
+            "High Quality")
+              args+=(--image-format=png --crf=12 --audio-bitrate=320k)
+              echo "Quality: High Quality (PNG frames, H.264 CRF 12, AAC 320 kbps)"
+              ;;
+            "Standard")
+              args+=(--crf=18 --audio-bitrate=192k)
+              echo "Quality: Standard (H.264 CRF 18, AAC 192 kbps)"
+              ;;
+            *)
+              echo "::error::Invalid quality preset."
+              exit 1
+              ;;
+          esac
           if [[ -n "$FRAMES" ]]; then args+=(--frames="$FRAMES"); fi
           echo "Starting Remotion (0% rendered)"
           set -o pipefail
