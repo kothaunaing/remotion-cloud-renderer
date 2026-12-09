@@ -63,7 +63,7 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Render MP4
+      - name: Render MP4 (live progress)
         working-directory: private-project
         env:
           COMPOSITION: ${{ inputs.composition }}
@@ -74,15 +74,44 @@ jobs:
           output="$RUNNER_TEMP/$OUTPUT_FILENAME"
           log="$RUNNER_TEMP/private-render.log"
           trap 'rm -f -- "$log"' EXIT
+          echo "Installing dependencies"
           npm ci --no-audit --no-fund > "$log" 2>&1 ||
             { echo "::error::Dependency setup failed"; exit 1; }
+          echo "Preparing Chromium"
           npx --no-install remotion browser ensure >> "$log" 2>&1 ||
             { echo "::error::Browser setup failed"; exit 1; }
           args=(--codec=h264 --pixel-format=yuv420p --audio-bitrate=192k --concurrency=100%)
           if [[ -n "$FRAMES" ]]; then args+=(--frames="$FRAMES"); fi
-          npm run render -- "$COMPOSITION" "$output" "${args[@]}" >> "$log" 2>&1 ||
-            { echo "::error::Render failed. Check the ID or try a short frame range."; exit 1; }
+          echo "Starting Remotion (0% rendered)"
+          set -o pipefail
+          npm run render -- "$COMPOSITION" "$output" "${args[@]}" 2>&1 | tee -a "$log" | python3 -u -c '
+          import io
+          import re
+          import sys
+
+          previous = {}
+          for raw in io.TextIOWrapper(sys.stdin.buffer, errors="replace", newline=None):
+              line = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", raw).strip()
+              bundle = re.fullmatch(r"Bundling ([0-9]{1,3})%", line)
+              frames = re.fullmatch(r"(Rendered|Encoded) ([0-9]{1,9})/([0-9]{1,9})(?:, time remaining: .*)?", line)
+              if bundle:
+                  stage, pct = "Bundling", int(bundle[1])
+                  count = ""
+              elif frames:
+                  stage, done, total = frames[1], int(frames[2]), int(frames[3])
+                  if not 0 <= done <= total or not total:
+                      continue
+                  pct = 100 * done // total
+                  count = f" ({done}/{total} frames)"
+              else:
+                  continue
+              last = previous.get(stage, -5)
+              if 0 <= pct <= 100 and pct > last and (pct - last >= 5 or pct == 100):
+                  print(f"{stage}: {pct}%{count}", flush=True)
+                  previous[stage] = pct
+          ' || { echo "::error::Render failed. Check the ID or try a short frame range."; exit 1; }
           test -s "$output"
+          echo "MP4 ready. Uploading the public artifact next."
 
       - name: Upload direct MP4 (public)
         uses: actions/upload-artifact@v7
