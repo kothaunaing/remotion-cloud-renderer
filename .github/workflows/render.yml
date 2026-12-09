@@ -8,7 +8,7 @@ on:
         type: string
         required: true
       frames:
-        description: Inclusive frame range; blank for full video
+        description: Optional preview frames (e.g. 0-59). Leave blank for the full video.
         type: string
       publish_artifact:
         description: "Allow anyone signed into GitHub to download this MP4"
@@ -25,6 +25,7 @@ jobs:
     environment: private-render
     steps:
       - name: Validate request
+        id: request
         env:
           COMPOSITION: ${{ inputs.composition }}
           FRAMES: ${{ inputs.frames }}
@@ -35,6 +36,7 @@ jobs:
           [[ "$COMPOSITION" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$ ]] || { echo "::error::Invalid composition ID"; exit 1; }
           [[ -z "$FRAMES" || "$FRAMES" =~ ^[0-9]{1,8}(-[0-9]{1,8})?$ ]] || { echo "::error::Invalid frame range"; exit 1; }
           echo "::add-mask::$COMPOSITION"
+          printf 'filename=%s.mp4\n' "$COMPOSITION" >> "$GITHUB_OUTPUT"
 
       - name: Verify private source
         env:
@@ -66,8 +68,10 @@ jobs:
         env:
           COMPOSITION: ${{ inputs.composition }}
           FRAMES: ${{ inputs.frames }}
+          OUTPUT_FILENAME: ${{ steps.request.outputs.filename }}
         run: |
           umask 077
+          output="$RUNNER_TEMP/$OUTPUT_FILENAME"
           log="$RUNNER_TEMP/private-render.log"
           trap 'rm -f -- "$log"' EXIT
           npm ci --no-audit --no-fund > "$log" 2>&1 ||
@@ -76,18 +80,24 @@ jobs:
             { echo "::error::Browser setup failed"; exit 1; }
           args=(--codec=h264 --pixel-format=yuv420p --audio-bitrate=192k --concurrency=100%)
           if [[ -n "$FRAMES" ]]; then args+=(--frames="$FRAMES"); fi
-          npm run render -- "$COMPOSITION" "$RUNNER_TEMP/render.mp4" "${args[@]}" >> "$log" 2>&1 ||
+          npm run render -- "$COMPOSITION" "$output" "${args[@]}" >> "$log" 2>&1 ||
             { echo "::error::Render failed. Check the ID or try a short frame range."; exit 1; }
-          test -s "$RUNNER_TEMP/render.mp4"
+          test -s "$output"
 
       - name: Upload direct MP4 (public)
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/render.mp4
+          path: ${{ runner.temp }}/${{ steps.request.outputs.filename }}
           archive: false
           if-no-files-found: error
           retention-days: 1
 
       - name: Remove temporary output
         if: always()
-        run: rm -f -- "$RUNNER_TEMP/render.mp4" "$RUNNER_TEMP/private-render.log"
+        env:
+          OUTPUT_FILENAME: ${{ steps.request.outputs.filename }}
+        run: |
+          if [[ -n "$OUTPUT_FILENAME" ]]; then
+            rm -f -- "$RUNNER_TEMP/$OUTPUT_FILENAME"
+          fi
+          rm -f -- "$RUNNER_TEMP/private-render.log"
