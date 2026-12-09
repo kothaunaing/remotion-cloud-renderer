@@ -11,7 +11,7 @@ In this repo's **Settings → Environments → private-render**, add `PRIVATE_RE
 ## Render and download
 
 1. In **Actions → Render private Remotion project → Run workflow**, choose `main` and enter the exact composition ID. Inputs and run metadata on a public workflow should not be treated as confidential.
-2. Check **Allow anyone signed into GitHub to download this MP4**. For a short test, set **frames** to `0-59`. Leave it blank for the full video.
-3. Open the completed run and select **Artifacts → render.mp4**. GitHub may open the video in your browser; use its download or save option. The artifact expires after one day.
+2. Check **Allow anyone signed into GitHub to download this MP4**. Leave **frames** blank to render the full composition, with its native size and audio. Only enter a frame range (for example, `0-59`) for a preview.
+3. Open the completed run and select **Artifacts → `<composition-id>.mp4`** (for example, `PythagoreanTheoremVertical.mp4`). GitHub may open the video in your browser; use its download or save option. The artifact expires after one day.
 
 The workflow uses Auto concurrency (100% of the runner's CPU threads). It does not cache dependencies or print the private render log, and it never runs on pushes or pull requests.
